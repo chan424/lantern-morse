@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Morse · Lantern Bench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="bench.css" />
+  <style>
+    .lamp-wrap { display: grid; place-items: center; padding: 28px 16px 12px; }
+    .lamp {
+      width: 148px;
+      height: 148px;
+      border-radius: 50%;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 0 0 10px var(--surface);
+    }
+    .lamp.on {
+      background: var(--primary);
+      border-color: var(--primary);
+      box-shadow: 0 0 0 10px #f3d2c6, inset 0 0 0 10px #a33d1d;
+    }
+    .pattern {
+      min-height: 2.4rem;
+      text-align: center;
+      font-family: var(--display);
+      font-size: 1.8rem;
+      letter-spacing: 0.18em;
+    }
+    .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
+    .key {
+      min-height: 64px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+    }
+    .key b { font-family: var(--display); font-size: 1.25rem; font-weight: 560; }
+    .key span { color: var(--muted); font-size: 0.78rem; letter-spacing: 0.08em; }
+    .key.good { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+    .key.good span { color: var(--accent-fg); }
+    .key.bad { background: #f6e4e1; border-color: var(--danger); }
+    [hidden] { display: none !important; }
+    @media (prefers-reduced-motion: reduce) {
+      .lamp { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app stack">
+    <header class="spread">
+      <div>
+        <p class="kicker">Listen</p>
+        <h1>Morse</h1>
+        <p class="note">A dit is one unit. A dah is three. Gaps inside a letter are one unit, between letters three, between words seven.</p>
+      </div>
+      <div class="row">
+        <p class="card pad stat"><span>Streak</span><b id="streak">0</b></p>
+        <p class="card pad stat"><span>Best</span><b id="best">0</b></p>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="lamp-wrap"><div class="lamp" id="lamp" aria-hidden="true"></div></div>
+      <p class="pattern" id="pattern" aria-live="polite">Ready</p>
+      <div class="pad row" style="justify-content:center;padding-top:0">
+        <label class="row" for="wpm">Speed <b id="wpmLabel">12</b> words/min</label>
+        <input id="wpm" type="range" min="5" max="22" value="12" />
+        <button class="btn ghost" id="stop" type="button">Stop</button>
+      </div>
+    </section>
+
+    <section class="card pad stack">
+      <div class="spread">
+        <h2>Send a line</h2>
+        <p class="muted" id="unit">Dit is 100 ms</p>
+      </div>
+      <input class="field" id="phrase" maxlength="80" value="Lantern" autocomplete="off" />
+      <div class="row">
+        <button class="btn primary" id="send" type="button">Play this line</button>
+        <button class="btn ghost" id="clear" type="button">Clear</button>
+      </div>
+    </section>
+
+    <section class="card pad stack">
+      <div class="spread">
+        <div>
+          <h2>Copy</h2>
+          <p class="note" id="copyNote">Choose Letters or Words, then press Hear it.</p>
+        </div>
+        <p class="card pad stat"><span>Copied</span><b id="copied">0</b></p>
+      </div>
+      <div class="row">
+        <button class="btn accent" id="hear" type="button">Hear it</button>
+        <button class="btn ghost" id="skip" type="button">New one</button>
+        <button class="chip on" id="modeBoard" type="button">Board</button>
+        <button class="chip" id="modeLetter" type="button">Letters</button>
+        <button class="chip" id="modeWord" type="button">Words</button>
+      </div>
+      <div class="row" id="guessRow" hidden>
+        <input class="field" id="guess" maxlength="12" placeholder="Type the word" autocomplete="off" />
+        <button class="btn ink" id="check" type="button">Check</button>
+      </div>
+    </section>
+
+    <section class="stack">
+      <div class="spread">
+        <h2>Board</h2>
+        <p class="muted" id="boardHint">Tap a key to hear it.</p>
+      </div>
+      <div class="keys" id="board"></div>
+    </section>
+  </main>
+  <script>
+    const CODE = {
+      A: ".-", B: "-...", C: "-.-.", D: "-..", E: ".", F: "..-.", G: "--.", H: "....", I: "..",
+      J: ".---", K: "-.-", L: ".-..", M: "--", N: "-.", O: "---", P: ".--.", Q: "--.-", R: ".-.",
+      S: "...", T: "-", U: "..-", V: "...-", W: ".--", X: "-..-", Y: "-.--", Z: "--..",
+      1: ".----", 2: "..---", 3: "...--", 4: "....-", 5: ".....",
+      6: "-....", 7: "--...", 8: "---..", 9: "----.", 0: "-----"
+    };
+    const WORDS = ["CAT", "SUN", "LAMP", "PINE", "BIRD", "TREE", "WEST", "NOTE", "KEY", "SHIP", "HELP", "CODE"];
+    const KEY = "lantern.morse.v1";
+    const $ = (id) => document.getElementById(id);
+
+    let token = 0;
+    let ctx = null;
+    let osc = null;
+    let gain = null;
+    let mode = "hear";
+    let secret = "A";
+    let revealed = false;
+    let stats = { streak: 0, best: 0, copied: 0 };
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+      if (saved && typeof saved === "object") {
+        stats.streak = Number(saved.streak) || 0;
+        stats.best = Number(saved.best) || 0;
+        stats.copied = Number(saved.copied) || 0;
+      }
+    } catch { /* keep defaults */ }
+
+    function save() {
+      localStorage.setItem(KEY, JSON.stringify(stats));
+      $("streak").textContent = String(stats.streak);
+      $("best").textContent = String(stats.best);
+      $("copied").textContent = String(stats.copied);
+    }
+    save();
+
+    function glyphs(code) {
+      return code.replaceAll(".", "·").replaceAll("-", "–");
+    }
+
+    function unit() {
+      const wpm = Number($("wpm").value) || 12;
+      return 1200 / wpm;
+    }
+
+    function paintSpeed() {
+      const wpm = Number($("wpm").value) || 12;
+      $("wpmLabel").textContent = String(wpm);
+      $("unit").textContent = "Dit is " + Math.round(unit()) + " ms";
+    }
+
+    function ensureAudio() {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+        osc = ctx.createOscillator();
+        gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 620;
+        gain.gain.value = 0;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+      }
+      if (ctx.state === "suspended") ctx.resume();
+    }
+
+    function tone(on) {
+      if (!gain || !ctx) return;
+      const now = ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setTargetAtTime(on ? 0.07 : 0, now, 0.008);
+    }
+
+    function lamp(on) {
+      $("lamp").classList.toggle("on", on);
+      tone(on);
+    }
+
+    function wait(ms, my) {
+      return new Promise((resolve) => {
+        const end = performance.now() + ms;
+        const tick = () => {
+          if (my !== token) { resolve(false); return; }
+          if (performance.now() >= end) { resolve(true); return; }
+          setTimeout(tick, 20);
+        };
+        tick();
+      });
+    }
+
+    function halt() {
+      token += 1;
+      lamp(false);
+      $("pattern").textContent = "Ready";
+    }
+
+    async function playText(text, opts) {
+      const hide = !!(opts && opts.hide);
+      ensureAudio();
+      const my = ++token;
+      lamp(false);
+      const chars = text.toUpperCase().split("");
+      for (let i = 0; i < chars.length; i++) {
+        if (my !== token) return;
+        const ch = chars[i];
+        if (ch === " ") {
+          $("pattern").textContent = "word gap";
+          if (!(await wait(unit() * 7, my))) return;
+          continue;
+        }
+        const code = CODE[ch];
+        if (!code) continue;
+        $("pattern").textContent = hide ? glyphs(code) : ch + "  " + glyphs(code);
+        for (let s = 0; s < code.length; s++) {
+          if (my !== token) return;
+          lamp(true);
+          const len = code[s] === "-" ? unit() * 3 : unit();
+          if (!(await wait(len, my))) { lamp(false); return; }
+          lamp(false);
+          if (s < code.length - 1 && !(await wait(unit(), my))) return;
+        }
+        const next = chars[i + 1];
+        if (next && next !== " " && !(await wait(unit() * 3, my))) return;
+      }
+      if (my === token) {
+        lamp(false);
+        if (!hide) $("pattern").textContent = "Ready";
+        else if (text.trim().length > 1) $("pattern").textContent = "Your turn";
+      }
+    }
+
+    function pickSecret() {
+      revealed = false;
+      clearMarks();
+      if ($("guess")) $("guess").value = "";
+      if (mode === "word") secret = WORDS[Math.floor(Math.random() * WORDS.length)];
+      else secret = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)];
+    }
+
+    function setMode(next) {
+      mode = next;
+      revealed = false;
+      for (const id of ["modeBoard", "modeLetter", "modeWord"]) {
+        $(id).classList.toggle("on", id === "mode" + (next === "hear" ? "Board" : next === "letter" ? "Letter" : "Word"));
+      }
+      $("guessRow").hidden = next !== "word";
+      $("board").classList.toggle("board-blind", next === "letter");
+      if (next === "hear") {
+        $("copyNote").textContent = "The board plays whatever you tap. Switch to Letters or Words to be quizzed.";
+        $("boardHint").textContent = "Tap a key to hear it.";
+      } else if (next === "letter") {
+        $("copyNote").textContent = "Hear a hidden letter, then tap it on the board.";
+        $("boardHint").textContent = "Tap the letter you heard.";
+        pickSecret();
+      } else {
+        $("copyNote").textContent = "Hear a hidden word, type it, and press Check.";
+        $("boardHint").textContent = "Keys still play if you want a hint after you miss.";
+        pickSecret();
+      }
+    }
+
+    function clearMarks() {
+      document.querySelectorAll(".key").forEach((el) => el.classList.remove("good", "bad"));
+    }
+
+    function mark(letter, kind) {
+      const el = document.querySelector('.key[data-letter="' + letter + '"]');
+      if (el) el.classList.add(kind);
+    }
+
+    function answerLetter(letter) {
+      if (mode !== "letter" || revealed) {
+        playText(letter);
+        return;
+      }
+      revealed = true;
+      if (letter === secret) {
+        stats.streak += 1;
+        stats.copied += 1;
+        stats.best = Math.max(stats.best, stats.streak);
+        mark(letter, "good");
+        $("pattern").textContent = "Yes. " + letter + " is " + glyphs(CODE[letter]);
+        save();
+        setTimeout(() => { if (mode === "letter") { pickSecret(); playText(secret); } }, 700);
+      } else {
+        stats.streak = 0;
+        mark(letter, "bad");
+        mark(secret, "good");
+        $("pattern").textContent = "It was " + secret + "  " + glyphs(CODE[secret]);
+        save();
+      }
+    }
+
+    function buildBoard() {
+      const board = $("board");
+      const order = "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890".split("");
+      board.replaceChildren();
+      for (const letter of order) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "key";
+        btn.dataset.letter = letter;
+        const name = document.createElement("b");
+        name.textContent = letter;
+        const code = document.createElement("span");
+        code.textContent = glyphs(CODE[letter]);
+        btn.append(name, code);
+        btn.addEventListener("click", () => answerLetter(letter));
+        board.append(btn);
+      }
+    }
+
+    function gradeWord() {
+      if (mode !== "word" || revealed) return;
+      const text = $("guess").value.trim().toUpperCase();
+      if (!text) return;
+      revealed = true;
+      if (text === secret) {
+        stats.streak += 1;
+        stats.copied += 1;
+        stats.best = Math.max(stats.best, stats.streak);
+        $("pattern").textContent = "Yes. " + secret;
+      } else {
+        stats.streak = 0;
+        $("pattern").textContent = "It was " + secret + "  " + glyphs(secret.split("").map((ch) => CODE[ch]).join(" "));
+      }
+      save();
+    }
+
+    $("wpm").addEventListener("input", paintSpeed);
+    $("stop").addEventListener("click", halt);
+    $("send").addEventListener("click", () => {
+      const text = $("phrase").value.trim();
+      if (!text) return;
+      playText(text);
+    });
+    $("clear").addEventListener("click", () => { $("phrase").value = ""; halt(); });
+    $("hear").addEventListener("click", async () => {
+      if (mode === "hear") {
+        secret = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)];
+      }
+      const before = token;
+      revealed = false;
+      clearMarks();
+      await playText(secret, { hide: mode !== "hear" });
+      if (mode === "hear" && token === before + 1) {
+        $("pattern").textContent = "That was " + secret + "  " + glyphs(CODE[secret]);
+      }
+    });
+    $("skip").addEventListener("click", () => {
+      halt();
+      if (mode === "hear") setMode("letter");
+      else pickSecret();
+    });
+    $("modeBoard").addEventListener("click", () => { halt(); setMode("hear"); });
+    $("modeLetter").addEventListener("click", () => { halt(); setMode("letter"); });
+    $("modeWord").addEventListener("click", () => { halt(); setMode("word"); });
+    $("check").addEventListener("click", gradeWord);
+    $("guess").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); gradeWord(); }
+    });
+
+    $("phrase").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const text = $("phrase").value.trim();
+        if (text) playText(text);
+      }
+    });
+
+    paintSpeed();
+    buildBoard();
+    setMode("hear");
+  </script>
+</body>
+</html>
